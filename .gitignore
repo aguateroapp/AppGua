@@ -11,8 +11,8 @@ dist-ssr
 .env.local
 .env.*.local
 
-# Vercel
-.vercel
+# Netlify
+.netlify
 
 # Editor / OS
 .vscode/*

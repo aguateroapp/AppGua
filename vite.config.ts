@@ -59,7 +59,8 @@ export default defineConfig({
         cleanupOutdatedCaches: true,
         runtimeCaching: [
           {
-            urlPattern: /^https:\/\/.*\.supabase\.co\/auth\/v1\/.*/i,
+            urlPattern:
+              /^https:\/\/.*\.supabase\.co\/(auth|rest|storage|functions|realtime)\/v1\/.*/i,
             handler: 'NetworkOnly',
           },
         ],

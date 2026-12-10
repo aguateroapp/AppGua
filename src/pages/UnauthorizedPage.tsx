@@ -1,10 +1,10 @@
-import { LogOut, ShieldAlert } from 'lucide-react';
+import { LogIn, LogOut, ShieldAlert } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { useAuth } from '@/contexts/AuthContext';
 import { getHomeRouteForRole } from '@/types/auth';
 
 export function UnauthorizedPage() {
-  const { profile, role, signOut } = useAuth();
+  const { isAuthenticated, role, signOut } = useAuth();
 
   return (
     <div className="flex min-h-dvh flex-col items-center justify-center bg-slate-50 px-4">
@@ -14,8 +14,8 @@ export function UnauthorizedPage() {
         </div>
         <h1 className="text-lg font-bold text-slate-900">Acceso no autorizado</h1>
         <p className="mt-2 text-sm text-slate-600">
-          {profile
-            ? 'Tu usuario no tiene un rol operativo válido asignado (admin o repartidor).'
+          {isAuthenticated
+            ? 'Tu usuario no tiene un rol operativo válido asignado.'
             : 'No tenés permisos para acceder a esta sección.'}
         </p>
 
@@ -28,14 +28,24 @@ export function UnauthorizedPage() {
               Ir a mi panel
             </Link>
           )}
-          <button
-            type="button"
-            onClick={() => void signOut()}
-            className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-slate-300 bg-white px-4 py-2 text-sm font-semibold text-slate-700 transition hover:bg-slate-100"
-          >
-            <LogOut className="h-4 w-4" />
-            Cerrar sesión
-          </button>
+          {isAuthenticated ? (
+            <button
+              type="button"
+              onClick={() => void signOut()}
+              className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-slate-300 bg-white px-4 py-2 text-sm font-semibold text-slate-700 transition hover:bg-slate-100"
+            >
+              <LogOut className="h-4 w-4" />
+              Cerrar sesión
+            </button>
+          ) : (
+            <Link
+              to="/login"
+              className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-sky-600 px-4 py-2 text-sm font-semibold text-white transition hover:bg-sky-700"
+            >
+              <LogIn className="h-4 w-4" />
+              Ir a iniciar sesión
+            </Link>
+          )}
         </div>
       </div>
     </div>

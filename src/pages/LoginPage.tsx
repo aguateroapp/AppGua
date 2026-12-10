@@ -5,8 +5,6 @@ import {
   Lock,
   LogIn,
   Mail,
-  ShieldCheck,
-  Truck,
   Wifi,
   WifiOff,
 } from 'lucide-react';
@@ -16,7 +14,7 @@ import { useOnlineStatus } from '@/hooks/useOnlineStatus';
 import { getHomeRouteForRole } from '@/types/auth';
 
 export function LoginPage() {
-  const { profile, role, loading, isConfigured, signIn, signInDemo } = useAuth();
+  const { isAuthenticated, role, loading, isConfigured, signIn } = useAuth();
   const isOnline = useOnlineStatus();
 
   const [email, setEmail] = useState('');
@@ -24,11 +22,11 @@ export function LoginPage() {
   const [submitting, setSubmitting] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
-  if (!loading && profile && role) {
+  if (!loading && isAuthenticated && role) {
     return <Navigate to={getHomeRouteForRole(role)} replace />;
   }
 
-  if (!loading && profile && !role) {
+  if (!loading && isAuthenticated && !role) {
     return <Navigate to="/no-autorizado" replace />;
   }
 
@@ -87,7 +85,7 @@ export function LoginPage() {
                 Definí <code className="font-mono">VITE_SUPABASE_URL</code> y{' '}
                 <code className="font-mono">VITE_SUPABASE_ANON_KEY</code> en{' '}
                 <code className="font-mono">.env.local</code> o en las variables de
-                entorno de Vercel para habilitar el login real.
+                entorno de Netlify para habilitar el inicio de sesión.
               </p>
             </div>
           )}
@@ -156,32 +154,6 @@ export function LoginPage() {
               {submitting ? 'Ingresando...' : 'Iniciar sesión'}
             </button>
           </form>
-
-          {import.meta.env.DEV && signInDemo && (
-            <div className="mt-6 border-t border-slate-200 pt-5">
-              <p className="mb-3 text-center text-xs font-medium uppercase tracking-wider text-slate-500">
-                Vista previa local (solo desarrollo)
-              </p>
-              <div className="grid grid-cols-2 gap-2.5">
-                <button
-                  type="button"
-                  onClick={() => signInDemo('admin')}
-                  className="flex items-center justify-center gap-1.5 rounded-xl border border-slate-300 bg-slate-50 px-3 py-2 text-xs font-semibold text-slate-800 transition hover:bg-slate-100"
-                >
-                  <ShieldCheck className="h-4 w-4 text-sky-600" />
-                  Encargado (/admin)
-                </button>
-                <button
-                  type="button"
-                  onClick={() => signInDemo('repartidor')}
-                  className="flex items-center justify-center gap-1.5 rounded-xl border border-slate-300 bg-slate-50 px-3 py-2 text-xs font-semibold text-slate-800 transition hover:bg-slate-100"
-                >
-                  <Truck className="h-4 w-4 text-sky-600" />
-                  Chofer (/reparto)
-                </button>
-              </div>
-            </div>
-          )}
         </div>
       </div>
     </div>

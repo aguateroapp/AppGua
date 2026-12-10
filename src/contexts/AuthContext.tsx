@@ -4,6 +4,7 @@ import {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
   type ReactNode,
 } from 'react';
@@ -21,29 +22,38 @@ interface SignInResult {
   error: string | null;
 }
 
+interface ResolvedProfileResult {
+  profile: AuthProfile | null;
+  shouldCache: boolean;
+}
+
 interface AuthContextValue {
+  isAuthenticated: boolean;
   profile: AuthProfile | null;
   role: UserRole | null;
   loading: boolean;
   isConfigured: boolean;
   signIn: (email: string, password: string) => Promise<SignInResult>;
   signOut: () => Promise<void>;
-  signInDemo?: (role: UserRole) => void;
 }
 
 const AuthContext = createContext<AuthContextValue | undefined>(undefined);
 
-function readCachedProfile(expectedUserId?: string): AuthProfile | null {
+function isBrowserOnline(): boolean {
+  return typeof navigator === 'undefined' ? true : navigator.onLine;
+}
+
+function readCachedProfile(expectedUserId: string): AuthProfile | null {
   try {
     const raw = localStorage.getItem(CACHED_PROFILE_KEY);
     if (!raw) return null;
     const parsed = JSON.parse(raw) as Partial<AuthProfile>;
     if (
       typeof parsed.id === 'string' &&
+      parsed.id === expectedUserId &&
       typeof parsed.email === 'string' &&
       typeof parsed.fullName === 'string' &&
-      isValidUserRole(parsed.role) &&
-      (!expectedUserId || parsed.id === expectedUserId)
+      isValidUserRole(parsed.role)
     ) {
       return {
         id: parsed.id,
@@ -70,36 +80,36 @@ function writeCachedProfile(profile: AuthProfile | null): void {
   }
 }
 
-async function resolveProfileForUser(user: User): Promise<AuthProfile | null> {
+async function resolveProfileForUser(
+  user: User,
+  allowOfflineCache: boolean,
+): Promise<ResolvedProfileResult> {
   const email = user.email ?? '';
   const metadataName =
-    typeof user.user_metadata?.full_name === 'string'
-      ? user.user_metadata.full_name
-      : typeof user.user_metadata?.name === 'string'
-        ? user.user_metadata.name
+    typeof user.user_metadata?.full_name === 'string' &&
+    user.user_metadata.full_name.trim()
+      ? user.user_metadata.full_name.trim()
+      : typeof user.user_metadata?.name === 'string' &&
+          user.user_metadata.name.trim()
+        ? user.user_metadata.name.trim()
         : email.split('@')[0] || 'Usuario';
 
+  // Only trust server-controlled app_metadata.role (never user_metadata.role)
   const appRole = user.app_metadata?.role;
   if (isValidUserRole(appRole)) {
     return {
-      id: user.id,
-      email,
-      fullName: metadataName,
-      role: appRole,
+      profile: {
+        id: user.id,
+        email,
+        fullName: metadataName,
+        role: appRole,
+      },
+      shouldCache: false,
     };
   }
 
-  const userMetaRole = user.user_metadata?.role;
-  if (isValidUserRole(userMetaRole)) {
-    return {
-      id: user.id,
-      email,
-      fullName: metadataName,
-      role: userMetaRole,
-    };
-  }
-
-  if (supabase) {
+  // Query server-side profiles table when online
+  if (supabase && isBrowserOnline()) {
     try {
       const { data, error } = await supabase
         .from('profiles')
@@ -109,39 +119,79 @@ async function resolveProfileForUser(user: User): Promise<AuthProfile | null> {
 
       if (!error && data && isValidUserRole(data.role)) {
         return {
-          id: user.id,
-          email,
-          fullName:
-            typeof data.full_name === 'string' && data.full_name.trim()
-              ? data.full_name
-              : metadataName,
-          role: data.role,
+          profile: {
+            id: user.id,
+            email,
+            fullName:
+              typeof data.full_name === 'string' && data.full_name.trim()
+                ? data.full_name.trim()
+                : metadataName,
+            role: data.role,
+          },
+          shouldCache: true,
         };
       }
     } catch {
-      // Offline or profiles table not provisioned yet: fall back to cache
+      // Fall through: fail closed while online, or use offline cache only if offline
     }
   }
 
-  return readCachedProfile(user.id);
+  if (allowOfflineCache && !isBrowserOnline()) {
+    return {
+      profile: readCachedProfile(user.id),
+      shouldCache: false,
+    };
+  }
+
+  return { profile: null, shouldCache: false };
 }
 
 export function AuthProvider({ children }: { children: ReactNode }) {
+  const [user, setUser] = useState<User | null>(null);
   const [profile, setProfile] = useState<AuthProfile | null>(null);
   const [loading, setLoading] = useState<boolean>(true);
+  const requestIdRef = useRef(0);
+
+  const applyResolvedUser = useCallback(
+    async (nextUser: User | null, allowOfflineCache: boolean) => {
+      const currentRequestId = ++requestIdRef.current;
+
+      if (!nextUser) {
+        setUser(null);
+        setProfile(null);
+        writeCachedProfile(null);
+        setLoading(false);
+        return;
+      }
+
+      const { profile: resolved, shouldCache } = await resolveProfileForUser(
+        nextUser,
+        allowOfflineCache,
+      );
+
+      if (requestIdRef.current !== currentRequestId) {
+        return;
+      }
+
+      setUser(nextUser);
+      setProfile(resolved);
+      writeCachedProfile(shouldCache ? resolved : null);
+      setLoading(false);
+    },
+    [],
+  );
 
   useEffect(() => {
     let active = true;
 
     async function bootstrapSession() {
       if (!supabase) {
-        if (import.meta.env.DEV) {
-          const cached = readCachedProfile();
-          if (active && cached) {
-            setProfile(cached);
-          }
+        writeCachedProfile(null);
+        if (active) {
+          setUser(null);
+          setProfile(null);
+          setLoading(false);
         }
-        if (active) setLoading(false);
         return;
       }
 
@@ -152,22 +202,46 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
         if (!active) return;
 
-        if (session?.user) {
-          const resolved = await resolveProfileForUser(session.user);
-          if (!active) return;
-          setProfile(resolved);
-          writeCachedProfile(resolved);
-        } else {
-          setProfile(null);
-          writeCachedProfile(null);
+        if (!session?.user) {
+          await applyResolvedUser(null, false);
+          return;
         }
+
+        if (isBrowserOnline()) {
+          const { data: userData, error: userError } =
+            await supabase.auth.getUser();
+
+          if (!active) return;
+
+          if (userError) {
+            const status = userError.status;
+            const isAuthRejection =
+              status === 400 || status === 401 || status === 403;
+
+            if (isAuthRejection) {
+              await supabase.auth
+                .signOut({ scope: 'local' })
+                .catch(() => undefined);
+              if (!active) return;
+              await applyResolvedUser(null, false);
+              return;
+            }
+
+            // Transient network failure despite navigator.onLine
+            await applyResolvedUser(session.user, false);
+            return;
+          }
+
+          await applyResolvedUser(userData.user ?? null, false);
+          return;
+        }
+
+        // Offline startup with persisted Supabase session
+        await applyResolvedUser(session.user, true);
       } catch {
         if (active) {
-          const cached = readCachedProfile();
-          setProfile(cached);
+          await applyResolvedUser(null, false);
         }
-      } finally {
-        if (active) setLoading(false);
       }
     }
 
@@ -181,28 +255,23 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
     const {
       data: { subscription },
-    } = supabase.auth.onAuthStateChange((_event, session) => {
-      if (!active) return;
+    } = supabase.auth.onAuthStateChange((event, session) => {
+      if (!active || event === 'INITIAL_SESSION') return;
+
       if (!session?.user) {
-        setProfile(null);
-        writeCachedProfile(null);
-        setLoading(false);
+        void applyResolvedUser(null, false);
         return;
       }
 
-      void resolveProfileForUser(session.user).then((resolved) => {
-        if (!active) return;
-        setProfile(resolved);
-        writeCachedProfile(resolved);
-        setLoading(false);
-      });
+      void applyResolvedUser(session.user, !isBrowserOnline());
     });
 
     return () => {
       active = false;
+      requestIdRef.current += 1;
       subscription.unsubscribe();
     };
-  }, []);
+  }, [applyResolvedUser]);
 
   const signIn = useCallback(
     async (email: string, password: string): Promise<SignInResult> => {
@@ -223,65 +292,48 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           error:
             error.message === 'Invalid login credentials'
               ? 'Email o contraseña incorrectos.'
-              : error.message,
+              : 'No se pudo iniciar sesión. Verificá tu conexión e intentá nuevamente.',
         };
       }
 
-      if (data.user) {
-        const resolved = await resolveProfileForUser(data.user);
-        setProfile(resolved);
-        writeCachedProfile(resolved);
-      }
-
+      await applyResolvedUser(data.user ?? null, false);
       return { error: null };
     },
-    [],
+    [applyResolvedUser],
   );
 
   const signOut = useCallback(async (): Promise<void> => {
-    if (supabase) {
-      await supabase.auth.signOut();
+    requestIdRef.current += 1;
+    try {
+      if (supabase) {
+        const { error } = await supabase.auth.signOut();
+        if (error) {
+          await supabase.auth.signOut({ scope: 'local' }).catch(() => undefined);
+        }
+      }
+    } catch {
+      if (supabase) {
+        await supabase.auth.signOut({ scope: 'local' }).catch(() => undefined);
+      }
+    } finally {
+      setUser(null);
+      setProfile(null);
+      writeCachedProfile(null);
+      setLoading(false);
     }
-    setProfile(null);
-    writeCachedProfile(null);
-  }, []);
-
-  const signInDemo = useMemo(() => {
-    if (!(import.meta.env.DEV && !isSupabaseConfigured)) {
-      return undefined;
-    }
-
-    return (demoRole: UserRole) => {
-      const demoProfile: AuthProfile =
-        demoRole === 'admin'
-          ? {
-              id: 'demo-admin',
-              email: 'encargado@appgua.local',
-              fullName: 'Encargado (Demo)',
-              role: 'admin',
-            }
-          : {
-              id: 'demo-repartidor',
-              email: 'chofer@appgua.local',
-              fullName: 'Chofer Reparto (Demo)',
-              role: 'repartidor',
-            };
-      setProfile(demoProfile);
-      writeCachedProfile(demoProfile);
-    };
   }, []);
 
   const value = useMemo<AuthContextValue>(
     () => ({
+      isAuthenticated: user !== null,
       profile,
       role: profile?.role ?? null,
       loading,
       isConfigured: isSupabaseConfigured,
       signIn,
       signOut,
-      ...(signInDemo ? { signInDemo } : {}),
     }),
-    [profile, loading, signIn, signOut, signInDemo],
+    [user, profile, loading, signIn, signOut],
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
