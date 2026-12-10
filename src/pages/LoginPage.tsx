@@ -57,11 +57,10 @@ export function LoginPage() {
             Gestión de planta y reparto en calle
           </p>
           <span
-            className={`mt-3 inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-xs font-medium ${
-              isOnline
+            className={`mt-3 inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-xs font-medium ${isOnline
                 ? 'bg-emerald-50 text-emerald-700 ring-1 ring-emerald-200'
                 : 'bg-amber-50 text-amber-800 ring-1 ring-amber-200'
-            }`}
+              }`}
           >
             {isOnline ? (
               <>
@@ -78,7 +77,7 @@ export function LoginPage() {
         </div>
 
         <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
-          {!isConfigured && (
+          {/* {!isConfigured && (
             <div className="mb-5 rounded-xl border border-amber-200 bg-amber-50 p-3.5 text-xs text-amber-900">
               <p className="font-semibold">Configuración de Supabase pendiente</p>
               <p className="mt-1 leading-relaxed text-amber-800">
@@ -88,7 +87,7 @@ export function LoginPage() {
                 entorno de Netlify para habilitar el inicio de sesión.
               </p>
             </div>
-          )}
+          )} */}
 
           <form onSubmit={handleSubmit} className="space-y-4">
             <div>
