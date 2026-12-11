@@ -1,12 +1,12 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
-import { useAuth } from '../contexts/AuthContext';
+import { useAuth } from '@/contexts/AuthContext';
 import {
   clearOperationalData,
   db,
   getOutboxSummary,
   type OutboxSummary,
-} from '../db';
+} from '@/db';
 import {
   getSyncState,
   retrySyncNow,
@@ -15,8 +15,8 @@ import {
   subscribeSyncState,
   type SyncCycleResult,
   type SyncStateSnapshot,
-} from '../services';
-import { useOnlineStatus } from './useOnlineStatus';
+} from '@/services';
+import { useOnlineStatus } from '@/hooks/useOnlineStatus';
 
 const META_ACTIVE_USER_ID = 'activeUserId';
 
@@ -86,6 +86,33 @@ function deriveSyncVisualStatus(
 }
 
 /**
+ * Solicita almacenamiento persistente al navegador (best-effort) para reducir
+ * el riesgo de que el sistema operativo purgue IndexedDB bajo presión de disco.
+ */
+async function requestPersistentStorage(): Promise<void> {
+  try {
+    if (
+      typeof navigator === 'undefined' ||
+      !navigator.storage ||
+      typeof navigator.storage.persist !== 'function'
+    ) {
+      return;
+    }
+
+    if (typeof navigator.storage.persisted === 'function') {
+      const alreadyPersisted = await navigator.storage.persisted();
+      if (alreadyPersisted) {
+        return;
+      }
+    }
+
+    await navigator.storage.persist();
+  } catch {
+    // Ignorar fallos si el navegador o entorno restringe la API de persistencia.
+  }
+}
+
+/**
  * Vincula el usuario autenticado a los datos locales si es seguro hacerlo:
  * limpia tablas operativas si cambia de chofer y no quedan pendientes en `outbox`;
  * si hay pendientes de otro usuario, preserva `activeUserId` para bloquear mezclas.
@@ -139,6 +166,8 @@ export function useSyncStatus(
 
     let cancelled = false;
     let stopAutoSync: (() => void) | undefined;
+
+    void requestPersistentStorage();
 
     void bindLocalUserIfSafe(userId)
       .then(() => {

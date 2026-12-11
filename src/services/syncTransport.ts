@@ -4,8 +4,8 @@ import type {
   EntregaParadaPayload,
   OutboxEventType,
   OutboxRecord,
-} from '../db';
-import { supabase } from '../lib/supabase';
+} from '@/db';
+import { supabase } from '@/lib/supabase';
 
 const SYNC_RPC_NAME = 'sincronizar_evento_reparto';
 const SYNC_REQUEST_TIMEOUT_MS = 15_000;

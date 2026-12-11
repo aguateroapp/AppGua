@@ -7,11 +7,12 @@ import {
   markOutboxSyncing,
   pruneSyncedOutbox,
   type OutboxRecord,
-} from '../db';
-import { supabaseSyncTransport, type SyncTransport } from './syncTransport';
+} from '@/db';
+import { supabaseSyncTransport, type SyncTransport } from '@/services/syncTransport';
 
 const META_ACTIVE_USER_ID = 'activeUserId';
 const META_LAST_SUCCESSFUL_SYNC_AT = 'lastSuccessfulSyncAt';
+const SYNC_LOCK_NAME = 'appgua_outbox_sync_lock';
 
 const BASE_BACKOFF_MS = 5_000;
 const MAX_BACKOFF_MS = 300_000;
@@ -387,6 +388,39 @@ async function executeSyncCycle(
 }
 
 /**
+ * Coordina el ciclo de sincronización entre múltiples pestañas abiertas usando
+ * Web Locks API (`ifAvailable: true`) para evitar envíos duplicados en paralelo.
+ */
+async function runWithCrossTabLock(
+  task: () => Promise<SyncCycleResult>,
+): Promise<SyncCycleResult> {
+  if (
+    typeof navigator === 'undefined' ||
+    !navigator.locks ||
+    typeof navigator.locks.request !== 'function'
+  ) {
+    return task();
+  }
+
+  return navigator.locks.request(
+    SYNC_LOCK_NAME,
+    { ifAvailable: true },
+    async (lock) => {
+      if (!lock) {
+        return {
+          synced: 0,
+          retried: 0,
+          failed: 0,
+          skippedReason: 'already_running',
+        };
+      }
+
+      return task();
+    },
+  );
+}
+
+/**
  * Sincroniza la cola Outbox en orden FIFO usando un lock de concurrencia para
  * evitar envíos duplicados ante múltiples disparadores simultáneos.
  */
@@ -397,7 +431,9 @@ export async function syncOutbox(
     return { synced: 0, retried: 0, failed: 0, skippedReason: 'already_running' };
   }
 
-  const cyclePromise = executeSyncCycle(options).catch((err) => {
+  const cyclePromise = runWithCrossTabLock(() =>
+    executeSyncCycle(options),
+  ).catch((err) => {
     const message =
       err instanceof Error
         ? 'Error inesperado durante el ciclo de sincronización.'
@@ -436,7 +472,11 @@ export function startAutoSync(options: AutoSyncOptions = {}): () => void {
   const intervalMs = options.periodicIntervalMs ?? DEFAULT_PERIODIC_INTERVAL_MS;
 
   const triggerIfEligible = () => {
-    if (!isBrowserOnline() || activeSyncPromise !== null) {
+    if (
+      !isBrowserOnline() ||
+      activeSyncPromise !== null ||
+      (typeof document !== 'undefined' && document.visibilityState === 'hidden')
+    ) {
       return;
     }
 

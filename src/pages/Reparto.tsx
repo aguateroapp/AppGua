@@ -1,7 +1,7 @@
 import { Droplets, LogOut } from 'lucide-react';
-import { SyncStatusIndicator } from '../components/SyncStatusIndicator';
-import { useAuth } from '../contexts/AuthContext';
-import { useSyncStatus } from '../hooks/useSyncStatus';
+import { SyncStatusIndicator } from '@/components/SyncStatusIndicator';
+import { useAuth } from '@/contexts/AuthContext';
+import { useSyncStatus } from '@/hooks/useSyncStatus';
 
 /**
  * Layout principal de la vista del repartidor (`/reparto`), con sincronización

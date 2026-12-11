@@ -8,7 +8,7 @@ import {
 import type {
   SyncVisualStatus,
   UseSyncStatusResult,
-} from '../hooks/useSyncStatus';
+} from '@/hooks/useSyncStatus';
 
 export interface SyncStatusIndicatorProps {
   sync: UseSyncStatusResult;
