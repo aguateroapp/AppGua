@@ -1,14 +1,14 @@
-import {
-  Droplets,
-  LogOut,
-  Wifi,
-  WifiOff
-} from 'lucide-react';
-import { useAuth } from '@/contexts/AuthContext';
-import { useOnlineStatus } from '@/hooks/useOnlineStatus';
+import { Droplets, LogOut, Users, Wifi, WifiOff } from 'lucide-react';
+import { NavLink, Navigate, Route, Routes } from 'react-router-dom';
+import { ClienteDetalleView } from '../components/admin/clientes/ClienteDetalleView';
+import { ClientesListView } from '../components/admin/clientes/ClientesListView';
+import { useAuth } from '../contexts/AuthContext';
+import { useOnlineStatus } from '../hooks/useOnlineStatus';
 
-
-
+/**
+ * Layout principal del panel de administración (`/admin/*`) con navegación
+ * modular y subrutas para la cartera de clientes.
+ */
 export function AdminLayout() {
   const { profile, signOut } = useAuth();
   const isOnline = useOnlineStatus();
@@ -34,10 +34,11 @@ export function AdminLayout() {
 
           <div className="flex items-center gap-2.5">
             <span
-              className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-medium ${isOnline
-                ? 'bg-emerald-50 text-emerald-700'
-                : 'bg-amber-50 text-amber-800'
-                }`}
+              className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-medium ${
+                isOnline
+                  ? 'bg-emerald-50 text-emerald-700'
+                  : 'bg-amber-50 text-amber-800'
+              }`}
             >
               {isOnline ? (
                 <>
@@ -62,16 +63,34 @@ export function AdminLayout() {
             </button>
           </div>
         </div>
+
+        <nav
+          aria-label="Secciones de administración"
+          className="mx-auto flex max-w-6xl gap-2 border-t border-slate-100 px-4 py-2 sm:px-6"
+        >
+          <NavLink
+            to="/admin/clientes"
+            className={({ isActive }) =>
+              `inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-semibold transition ${
+                isActive
+                  ? 'bg-sky-50 text-sky-700'
+                  : 'text-slate-600 hover:bg-slate-100'
+              }`
+            }
+          >
+            <Users className="h-3.5 w-3.5" />
+            Clientes
+          </NavLink>
+        </nav>
       </header>
 
       <main className="mx-auto max-w-6xl px-4 py-6 sm:px-6">
-        <div className="mb-6 rounded-2xl border border-sky-200 bg-sky-50/70 p-4">
-          <h1 className="text-lg font-bold text-slate-900">
-            Panel de Administración (/admin)
-          </h1>
-        </div>
-
-
+        <Routes>
+          <Route index element={<Navigate to="clientes" replace />} />
+          <Route path="clientes" element={<ClientesListView />} />
+          <Route path="clientes/:clienteId" element={<ClienteDetalleView />} />
+          <Route path="*" element={<Navigate to="clientes" replace />} />
+        </Routes>
       </main>
     </div>
   );
