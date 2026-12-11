@@ -1,5 +1,5 @@
-import type { ConsumoClienteItem } from '../../../types/clientes';
-import { formatCurrency, formatDateTime } from './formatters';
+import type { ConsumoClienteItem } from '@/types/clientes';
+import { formatCurrency, formatDateTime } from '@/components/admin/clientes/formatters';
 
 export interface ClienteConsumoSectionProps {
   consumo: ConsumoClienteItem[];

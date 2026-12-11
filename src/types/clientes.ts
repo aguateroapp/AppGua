@@ -2,7 +2,7 @@ import type {
   CategoriaProducto,
   CondicionVenta,
   TipoFacturacion,
-} from '../db/schema';
+} from '@/db/schema';
 
 export type { CategoriaProducto, CondicionVenta, TipoFacturacion };
 
@@ -137,6 +137,41 @@ export interface RegistrarPagoInput {
   monto: number;
   metodoPago: MetodoPagoCuentaCorriente;
   observacion?: string;
+  idempotencyKey?: string;
+}
+
+/**
+ * Contrato desacoplado de acceso a datos para el módulo de clientes en `/admin`.
+ * Permite adaptar fácilmente el frontend cuando el esquema o RPCs del backend cambien,
+ * o inyectar un repositorio mock durante el desarrollo.
+ */
+export interface ClientesRepository {
+  listClientes(filters?: ClientesListFilters): Promise<ClienteAdmin[]>;
+  createCliente(input: ClienteFormInput): Promise<ClienteAdmin>;
+  updateCliente(
+    clienteId: string,
+    input: ClienteFormInput,
+  ): Promise<ClienteAdmin>;
+  listProductosActivos(): Promise<ProductoCatalogo[]>;
+  getClienteDetalle(clienteId: string): Promise<ClienteDetalleData>;
+  upsertPrecioCliente(
+    clienteId: string,
+    productoId: string,
+    precioUnitario: number,
+  ): Promise<PrecioCliente>;
+  registrarPagoCuentaCorriente(
+    input: RegistrarPagoInput,
+  ): Promise<MovimientoCuentaCorriente>;
+  cancelarDeudaMensual(
+    clienteId: string,
+    metodoPago: MetodoPagoCuentaCorriente,
+    observacion?: string,
+    idempotencyKey?: string,
+  ): Promise<MovimientoCuentaCorriente>;
+  listAlertasCambioPrecio(
+    soloPendientes?: boolean,
+  ): Promise<HistorialPrecioItem[]>;
+  marcarAlertaPrecioRevisada(historialId: string): Promise<void>;
 }
 
 /**

@@ -5,8 +5,8 @@ import type {
   MovimientoCuentaCorriente,
   RegistrarPagoInput,
   TipoMovimientoCuentaCorriente,
-} from '../../../types/clientes';
-import { formatCurrency, formatDateTime } from './formatters';
+} from '@/types/clientes';
+import { formatCurrency, formatDateTime } from '@/components/admin/clientes/formatters';
 
 export interface ClienteCuentaCorrienteSectionProps {
   cliente: ClienteAdmin;

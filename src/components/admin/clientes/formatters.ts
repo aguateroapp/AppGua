@@ -1,4 +1,4 @@
-import type { ClienteAdmin, CondicionVenta } from '../../../types/clientes';
+import type { ClienteAdmin, CondicionVenta } from '@/types/clientes';
 
 const currencyFormatter = new Intl.NumberFormat('es-AR', {
   style: 'currency',

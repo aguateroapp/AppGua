@@ -2,6 +2,7 @@ import { useState } from 'react';
 import {
   AlertTriangle,
   Check,
+  ChevronLeft,
   ChevronRight,
   Pencil,
   Plus,
@@ -9,19 +10,19 @@ import {
   Search,
 } from 'lucide-react';
 import { Link } from 'react-router-dom';
-import { useClientes } from '../../../hooks/useClientes';
+import { useClientes } from '@/hooks/useClientes';
 import type {
   ClienteAdmin,
   ClienteFormInput,
   CondicionVenta,
-} from '../../../types/clientes';
-import { ClienteFormModal } from './ClienteFormModal';
+} from '@/types/clientes';
+import { ClienteFormModal } from '@/components/admin/clientes/ClienteFormModal';
 import {
   formatCondicionVenta,
   formatCurrency,
   formatDateTime,
   formatDireccionCliente,
-} from './formatters';
+} from '@/components/admin/clientes/formatters';
 
 /**
  * Vista principal de la cartera de clientes en `/admin/clientes` con búsqueda
@@ -37,6 +38,10 @@ export function ClientesListView() {
     setCondicionVenta,
     soloConDeuda,
     setSoloConDeuda,
+    page,
+    hasMore,
+    nextPage,
+    prevPage,
     loading,
     saving,
     error,
@@ -277,6 +282,34 @@ export function ClientesListView() {
               );
             })}
           </ul>
+        </div>
+      )}
+
+      {!loading && (page > 0 || hasMore) && (
+        <div className="flex items-center justify-between rounded-2xl border border-slate-200 bg-white px-4 py-2.5 text-xs">
+          <button
+            type="button"
+            disabled={page === 0}
+            onClick={prevPage}
+            className="inline-flex items-center gap-1 rounded-xl border border-slate-200 bg-white px-3 py-1.5 font-semibold text-slate-700 transition hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-40"
+          >
+            <ChevronLeft className="h-3.5 w-3.5" />
+            Anterior
+          </button>
+
+          <span className="font-medium text-slate-600">
+            Página {page + 1}
+          </span>
+
+          <button
+            type="button"
+            disabled={!hasMore}
+            onClick={nextPage}
+            className="inline-flex items-center gap-1 rounded-xl border border-slate-200 bg-white px-3 py-1.5 font-semibold text-slate-700 transition hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-40"
+          >
+            Siguiente
+            <ChevronRight className="h-3.5 w-3.5" />
+          </button>
         </div>
       )}
 

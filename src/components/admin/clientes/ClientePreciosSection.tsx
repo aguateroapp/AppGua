@@ -4,8 +4,8 @@ import type {
   HistorialPrecioItem,
   PrecioCliente,
   ProductoCatalogo,
-} from '../../../types/clientes';
-import { formatCurrency, formatDateTime } from './formatters';
+} from '@/types/clientes';
+import { formatCurrency, formatDateTime } from '@/components/admin/clientes/formatters';
 
 export interface ClientePreciosSectionProps {
   productos: ProductoCatalogo[];

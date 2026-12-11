@@ -1,11 +1,13 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
-import { supabase } from '../lib/supabase';
+import { generateIdempotencyKey } from '@/db';
+import { supabase } from '@/lib/supabase';
 import type {
   CategoriaProducto,
   ClienteAdmin,
   ClienteDetalleData,
   ClienteFormInput,
   ClientesListFilters,
+  ClientesRepository,
   CondicionVenta,
   ConsumoClienteItem,
   HistorialPrecioItem,
@@ -17,7 +19,7 @@ import type {
   RegistrarPagoInput,
   TipoFacturacion,
   TipoMovimientoCuentaCorriente,
-} from '../types/clientes';
+} from '@/types/clientes';
 
 const MAX_SEARCH_LENGTH = 80;
 const MAX_TEXT_LENGTH = 500;
@@ -424,45 +426,390 @@ function mapConsumoRow(row: Record<string, unknown>): ConsumoClienteItem {
 }
 
 /**
+ * Implementación por defecto del repositorio de clientes sobre Supabase PostgREST.
+ * Centraliza el mapeo de tablas y columnas para facilitar su adaptación al contrato
+ * definitivo de base de datos o RPCs del backend.
+ */
+export const supabaseClientesRepository: ClientesRepository = {
+  async listClientes(
+    filters: ClientesListFilters = {},
+  ): Promise<ClienteAdmin[]> {
+    const { client } = await requireAuthenticatedSupabase();
+
+    const limit = Math.min(Math.max(filters.limit ?? DEFAULT_LIST_LIMIT, 1), 200);
+    const offset = Math.max(filters.offset ?? 0, 0);
+
+    let query = client
+      .from('clientes')
+      .select('*')
+      .order('nombre', { ascending: true })
+      .range(offset, offset + limit - 1);
+
+    if (filters.condicionVenta && filters.condicionVenta !== 'todas') {
+      query = query.eq('condicion_venta', filters.condicionVenta);
+    }
+
+    if (filters.soloConDeuda) {
+      query = query.gt('saldo_cuenta_corriente', 0);
+    }
+
+    const sanitizedSearch = sanitizePostgrestSearchTerm(filters.search ?? '');
+    if (sanitizedSearch) {
+      const pattern = `%${sanitizedSearch}%`;
+      query = query.or(
+        `nombre.ilike.${pattern},calle.ilike.${pattern},telefono.ilike.${pattern}`,
+      );
+    }
+
+    const { data, error } = await query;
+    if (error) {
+      throw sanitizeClientesError(error, 'No se pudo cargar la cartera de clientes.');
+    }
+
+    return (data ?? []).map((row) => mapClienteRow(row as Record<string, unknown>));
+  },
+
+  async createCliente(input: ClienteFormInput): Promise<ClienteAdmin> {
+    const { client } = await requireAuthenticatedSupabase();
+    const validated = validateClienteInput(input);
+
+    const { data, error } = await client
+      .from('clientes')
+      .insert(validated)
+      .select('*')
+      .single();
+
+    if (error || !data) {
+      throw sanitizeClientesError(error, 'No se pudo crear el cliente.');
+    }
+
+    return mapClienteRow(data as Record<string, unknown>);
+  },
+
+  async updateCliente(
+    clienteId: string,
+    input: ClienteFormInput,
+  ): Promise<ClienteAdmin> {
+    const { client } = await requireAuthenticatedSupabase();
+    const validated = validateClienteInput(input);
+
+    const { data, error } = await client
+      .from('clientes')
+      .update(validated)
+      .eq('id', clienteId)
+      .select('*')
+      .single();
+
+    if (error || !data) {
+      throw sanitizeClientesError(error, 'No se pudo actualizar el cliente.');
+    }
+
+    return mapClienteRow(data as Record<string, unknown>);
+  },
+
+  async listProductosActivos(): Promise<ProductoCatalogo[]> {
+    const { client } = await requireAuthenticatedSupabase();
+
+    const { data, error } = await client
+      .from('productos')
+      .select('*')
+      .eq('activo', true)
+      .order('nombre', { ascending: true });
+
+    if (error) {
+      throw sanitizeClientesError(error, 'No se pudo cargar el catálogo de productos.');
+    }
+
+    return (data ?? []).map((row) => mapProductoRow(row as Record<string, unknown>));
+  },
+
+  async getClienteDetalle(clienteId: string): Promise<ClienteDetalleData> {
+    const { client } = await requireAuthenticatedSupabase();
+
+    const [
+      clienteRes,
+      productosRes,
+      preciosRes,
+      historialRes,
+      movimientosRes,
+      consumoRes,
+    ] = await Promise.all([
+      client.from('clientes').select('*').eq('id', clienteId).single(),
+      client
+        .from('productos')
+        .select('*')
+        .eq('activo', true)
+        .order('nombre', { ascending: true }),
+      client.from('precios_cliente').select('*').eq('cliente_id', clienteId),
+      client
+        .from('historial_precios')
+        .select('*, productos(nombre)')
+        .eq('cliente_id', clienteId)
+        .order('created_at', { ascending: false })
+        .limit(50),
+      client
+        .from('movimientos_cuenta_corriente')
+        .select('*')
+        .eq('cliente_id', clienteId)
+        .order('created_at', { ascending: false })
+        .limit(100),
+      client
+        .from('entrega_items')
+        .select(
+          'id, producto_id, cantidad, precio_unitario, created_at, productos(nombre), entregas!inner(cliente_id, created_at)',
+        )
+        .eq('entregas.cliente_id', clienteId)
+        .order('created_at', { ascending: false })
+        .limit(100),
+    ]);
+
+    if (clienteRes.error || !clienteRes.data) {
+      throw sanitizeClientesError(
+        clienteRes.error,
+        'No se pudo cargar la ficha del cliente.',
+      );
+    }
+
+    if (productosRes.error) {
+      throw sanitizeClientesError(
+        productosRes.error,
+        'No se pudo cargar el catálogo de productos.',
+      );
+    }
+
+    if (preciosRes.error) {
+      throw sanitizeClientesError(
+        preciosRes.error,
+        'No se pudieron cargar los precios personalizados.',
+      );
+    }
+
+    if (historialRes.error) {
+      throw sanitizeClientesError(
+        historialRes.error,
+        'No se pudo cargar el historial de precios.',
+      );
+    }
+
+    if (movimientosRes.error) {
+      throw sanitizeClientesError(
+        movimientosRes.error,
+        'No se pudieron cargar los movimientos de cuenta corriente.',
+      );
+    }
+
+    if (consumoRes.error) {
+      throw sanitizeClientesError(
+        consumoRes.error,
+        'No se pudo cargar el historial de consumo.',
+      );
+    }
+
+    return {
+      cliente: mapClienteRow(clienteRes.data as Record<string, unknown>),
+      productos: (productosRes.data ?? []).map((r) =>
+        mapProductoRow(r as Record<string, unknown>),
+      ),
+      preciosPersonalizados: (preciosRes.data ?? []).map((r) =>
+        mapPrecioClienteRow(r as Record<string, unknown>),
+      ),
+      historialPrecios: (historialRes.data ?? []).map((r) =>
+        mapHistorialPrecioRow(r as Record<string, unknown>),
+      ),
+      movimientos: (movimientosRes.data ?? []).map((r) =>
+        mapMovimientoRow(r as Record<string, unknown>),
+      ),
+      consumo: (consumoRes.data ?? []).map((r) =>
+        mapConsumoRow(r as Record<string, unknown>),
+      ),
+    };
+  },
+
+  async upsertPrecioCliente(
+    clienteId: string,
+    productoId: string,
+    precioUnitario: number,
+  ): Promise<PrecioCliente> {
+    const { client } = await requireAuthenticatedSupabase();
+
+    const { data, error } = await client
+      .from('precios_cliente')
+      .upsert(
+        {
+          cliente_id: clienteId,
+          producto_id: productoId,
+          precio_unitario: Math.round(precioUnitario * 100) / 100,
+        },
+        { onConflict: 'cliente_id,producto_id' },
+      )
+      .select('*')
+      .single();
+
+    if (error || !data) {
+      throw sanitizeClientesError(
+        error,
+        'No se pudo guardar el precio personalizado.',
+      );
+    }
+
+    return mapPrecioClienteRow(data as Record<string, unknown>);
+  },
+
+  async registrarPagoCuentaCorriente(
+    input: RegistrarPagoInput,
+  ): Promise<MovimientoCuentaCorriente> {
+    const { client, userId } = await requireAuthenticatedSupabase();
+    const observacion = input.observacion?.trim().slice(0, MAX_TEXT_LENGTH) ?? '';
+
+    // TODO(backend): Reemplazar por RPC transaccional que reciba `p_idempotency_key: input.idempotencyKey`
+    // y derive `registrado_por` desde `auth.uid()` en el servidor.
+    const { data, error } = await client
+      .from('movimientos_cuenta_corriente')
+      .insert({
+        cliente_id: input.clienteId,
+        tipo: 'pago',
+        metodo_pago: input.metodoPago,
+        monto: Math.round(input.monto * 100) / 100,
+        observacion,
+        registrado_por: userId,
+      })
+      .select('*')
+      .single();
+
+    if (error || !data) {
+      throw sanitizeClientesError(error, 'No se pudo registrar el pago.');
+    }
+
+    return mapMovimientoRow(data as Record<string, unknown>);
+  },
+
+  async cancelarDeudaMensual(
+    clienteId: string,
+    metodoPago: MetodoPagoCuentaCorriente,
+    observacion?: string,
+    _idempotencyKey?: string,
+  ): Promise<MovimientoCuentaCorriente> {
+    const { client, userId } = await requireAuthenticatedSupabase();
+
+    // TODO(backend): Reemplazar lectura + insert por un RPC transaccional con
+    // `SELECT ... FOR UPDATE` e `idempotency_key` para evitar condiciones de carrera.
+    const { data: clienteRow, error: clienteError } = await client
+      .from('clientes')
+      .select('saldo_cuenta_corriente')
+      .eq('id', clienteId)
+      .single();
+
+    if (clienteError || !clienteRow) {
+      throw sanitizeClientesError(
+        clienteError,
+        'No se pudo consultar el saldo actual del cliente.',
+      );
+    }
+
+    const deudaActual = toSafeNumber(
+      (clienteRow as Record<string, unknown>).saldo_cuenta_corriente,
+      0,
+    );
+
+    if (deudaActual <= 0) {
+      throw new Error('El cliente no tiene deuda pendiente para cancelar.');
+    }
+
+    const obs =
+      observacion?.trim().slice(0, MAX_TEXT_LENGTH) ||
+      'Cancelación directa de deuda mensual';
+
+    const { data, error } = await client
+      .from('movimientos_cuenta_corriente')
+      .insert({
+        cliente_id: clienteId,
+        tipo: 'cancelacion_mensual',
+        metodo_pago: metodoPago,
+        monto: Math.round(deudaActual * 100) / 100,
+        observacion: obs,
+        registrado_por: userId,
+      })
+      .select('*')
+      .single();
+
+    if (error || !data) {
+      throw sanitizeClientesError(error, 'No se pudo cancelar la deuda mensual.');
+    }
+
+    return mapMovimientoRow(data as Record<string, unknown>);
+  },
+
+  async listAlertasCambioPrecio(
+    soloPendientes = true,
+  ): Promise<HistorialPrecioItem[]> {
+    const { client } = await requireAuthenticatedSupabase();
+
+    let query = client
+      .from('historial_precios')
+      .select('*, clientes(nombre), productos(nombre)')
+      .eq('origen', 'reparto')
+      .order('created_at', { ascending: false })
+      .limit(50);
+
+    if (soloPendientes) {
+      query = query.eq('revisado_por_admin', false);
+    }
+
+    const { data, error } = await query;
+    if (error) {
+      throw sanitizeClientesError(
+        error,
+        'No se pudieron cargar las alertas de cambio de precio.',
+      );
+    }
+
+    return (data ?? []).map((row) =>
+      mapHistorialPrecioRow(row as Record<string, unknown>),
+    );
+  },
+
+  async marcarAlertaPrecioRevisada(historialId: string): Promise<void> {
+    const { client } = await requireAuthenticatedSupabase();
+
+    const { error } = await client
+      .from('historial_precios')
+      .update({ revisado_por_admin: true })
+      .eq('id', historialId);
+
+    if (error) {
+      throw sanitizeClientesError(
+        error,
+        'No se pudo marcar la alerta de precio como revisada.',
+      );
+    }
+  },
+};
+
+let activeClientesRepository: ClientesRepository = supabaseClientesRepository;
+
+/**
+ * Devuelve el repositorio de clientes actualmente configurado.
+ */
+export function getClientesRepository(): ClientesRepository {
+  return activeClientesRepository;
+}
+
+/**
+ * Permite reemplazar el repositorio activo de clientes (por ejemplo, para
+ * pruebas, mocks locales o al adaptar el contrato definitivo del backend).
+ */
+export function setClientesRepository(repository: ClientesRepository): void {
+  activeClientesRepository = repository;
+}
+
+/**
  * Lista los clientes de la cartera aplicando búsqueda rápida saneada y filtros
  * por condición de venta o deuda vigente.
  */
 export async function listClientes(
   filters: ClientesListFilters = {},
 ): Promise<ClienteAdmin[]> {
-  const { client } = await requireAuthenticatedSupabase();
-
-  const limit = Math.min(Math.max(filters.limit ?? DEFAULT_LIST_LIMIT, 1), 200);
-  const offset = Math.max(filters.offset ?? 0, 0);
-
-  let query = client
-    .from('clientes')
-    .select('*')
-    .order('nombre', { ascending: true })
-    .range(offset, offset + limit - 1);
-
-  if (filters.condicionVenta && filters.condicionVenta !== 'todas') {
-    query = query.eq('condicion_venta', filters.condicionVenta);
-  }
-
-  if (filters.soloConDeuda) {
-    query = query.gt('saldo_cuenta_corriente', 0);
-  }
-
-  const sanitizedSearch = sanitizePostgrestSearchTerm(filters.search ?? '');
-  if (sanitizedSearch) {
-    const pattern = `%${sanitizedSearch}%`;
-    query = query.or(
-      `nombre.ilike.${pattern},calle.ilike.${pattern},telefono.ilike.${pattern}`,
-    );
-  }
-
-  const { data, error } = await query;
-  if (error) {
-    throw sanitizeClientesError(error, 'No se pudo cargar la cartera de clientes.');
-  }
-
-  return (data ?? []).map((row) => mapClienteRow(row as Record<string, unknown>));
+  return activeClientesRepository.listClientes(filters);
 }
 
 /**
@@ -471,20 +818,8 @@ export async function listClientes(
 export async function createCliente(
   input: ClienteFormInput,
 ): Promise<ClienteAdmin> {
-  const { client } = await requireAuthenticatedSupabase();
-  const validated = validateClienteInput(input);
-
-  const { data, error } = await client
-    .from('clientes')
-    .insert(validated)
-    .select('*')
-    .single();
-
-  if (error || !data) {
-    throw sanitizeClientesError(error, 'No se pudo crear el cliente.');
-  }
-
-  return mapClienteRow(data as Record<string, unknown>);
+  validateClienteInput(input);
+  return activeClientesRepository.createCliente(input);
 }
 
 /**
@@ -498,21 +833,8 @@ export async function updateCliente(
     throw new Error('Identificador de cliente inválido.');
   }
 
-  const { client } = await requireAuthenticatedSupabase();
-  const validated = validateClienteInput(input);
-
-  const { data, error } = await client
-    .from('clientes')
-    .update(validated)
-    .eq('id', clienteId)
-    .select('*')
-    .single();
-
-  if (error || !data) {
-    throw sanitizeClientesError(error, 'No se pudo actualizar el cliente.');
-  }
-
-  return mapClienteRow(data as Record<string, unknown>);
+  validateClienteInput(input);
+  return activeClientesRepository.updateCliente(clienteId, input);
 }
 
 /**
@@ -520,19 +842,7 @@ export async function updateCliente(
  * configurar precios personalizados por cliente.
  */
 export async function listProductosActivos(): Promise<ProductoCatalogo[]> {
-  const { client } = await requireAuthenticatedSupabase();
-
-  const { data, error } = await client
-    .from('productos')
-    .select('*')
-    .eq('activo', true)
-    .order('nombre', { ascending: true });
-
-  if (error) {
-    throw sanitizeClientesError(error, 'No se pudo cargar el catálogo de productos.');
-  }
-
-  return (data ?? []).map((row) => mapProductoRow(row as Record<string, unknown>));
+  return activeClientesRepository.listProductosActivos();
 }
 
 /**
@@ -546,103 +856,7 @@ export async function getClienteDetalle(
     throw new Error('Identificador de cliente inválido.');
   }
 
-  const { client } = await requireAuthenticatedSupabase();
-
-  const [
-    clienteRes,
-    productosRes,
-    preciosRes,
-    historialRes,
-    movimientosRes,
-    consumoRes,
-  ] = await Promise.all([
-    client.from('clientes').select('*').eq('id', clienteId).single(),
-    client
-      .from('productos')
-      .select('*')
-      .eq('activo', true)
-      .order('nombre', { ascending: true }),
-    client.from('precios_cliente').select('*').eq('cliente_id', clienteId),
-    client
-      .from('historial_precios')
-      .select('*, productos(nombre)')
-      .eq('cliente_id', clienteId)
-      .order('created_at', { ascending: false })
-      .limit(50),
-    client
-      .from('movimientos_cuenta_corriente')
-      .select('*')
-      .eq('cliente_id', clienteId)
-      .order('created_at', { ascending: false })
-      .limit(100),
-    client
-      .from('entrega_items')
-      .select('id, producto_id, cantidad, precio_unitario, created_at, productos(nombre), entregas!inner(cliente_id, created_at)')
-      .eq('entregas.cliente_id', clienteId)
-      .order('created_at', { ascending: false })
-      .limit(100),
-  ]);
-
-  if (clienteRes.error || !clienteRes.data) {
-    throw sanitizeClientesError(
-      clienteRes.error,
-      'No se pudo cargar la ficha del cliente.',
-    );
-  }
-
-  if (productosRes.error) {
-    throw sanitizeClientesError(
-      productosRes.error,
-      'No se pudo cargar el catálogo de productos.',
-    );
-  }
-
-  if (preciosRes.error) {
-    throw sanitizeClientesError(
-      preciosRes.error,
-      'No se pudieron cargar los precios personalizados.',
-    );
-  }
-
-  if (historialRes.error) {
-    throw sanitizeClientesError(
-      historialRes.error,
-      'No se pudo cargar el historial de precios.',
-    );
-  }
-
-  if (movimientosRes.error) {
-    throw sanitizeClientesError(
-      movimientosRes.error,
-      'No se pudieron cargar los movimientos de cuenta corriente.',
-    );
-  }
-
-  if (consumoRes.error) {
-    throw sanitizeClientesError(
-      consumoRes.error,
-      'No se pudo cargar el historial de consumo.',
-    );
-  }
-
-  return {
-    cliente: mapClienteRow(clienteRes.data as Record<string, unknown>),
-    productos: (productosRes.data ?? []).map((r) =>
-      mapProductoRow(r as Record<string, unknown>),
-    ),
-    preciosPersonalizados: (preciosRes.data ?? []).map((r) =>
-      mapPrecioClienteRow(r as Record<string, unknown>),
-    ),
-    historialPrecios: (historialRes.data ?? []).map((r) =>
-      mapHistorialPrecioRow(r as Record<string, unknown>),
-    ),
-    movimientos: (movimientosRes.data ?? []).map((r) =>
-      mapMovimientoRow(r as Record<string, unknown>),
-    ),
-    consumo: (consumoRes.data ?? []).map((r) =>
-      mapConsumoRow(r as Record<string, unknown>),
-    ),
-  };
+  return activeClientesRepository.getClienteDetalle(clienteId);
 }
 
 /**
@@ -661,34 +875,16 @@ export async function upsertPrecioCliente(
     throw new Error('El precio personalizado debe ser un número mayor o igual a 0.');
   }
 
-  const { client } = await requireAuthenticatedSupabase();
-
-  const { data, error } = await client
-    .from('precios_cliente')
-    .upsert(
-      {
-        cliente_id: clienteId,
-        producto_id: productoId,
-        precio_unitario: Math.round(precioUnitario * 100) / 100,
-      },
-      { onConflict: 'cliente_id,producto_id' },
-    )
-    .select('*')
-    .single();
-
-  if (error || !data) {
-    throw sanitizeClientesError(
-      error,
-      'No se pudo guardar el precio personalizado.',
-    );
-  }
-
-  return mapPrecioClienteRow(data as Record<string, unknown>);
+  return activeClientesRepository.upsertPrecioCliente(
+    clienteId,
+    productoId,
+    precioUnitario,
+  );
 }
 
 /**
- * Registra un pago parcial, total o excedente en cuenta corriente sin
- * sobrescribir el saldo desde el cliente (el cálculo vive en el servidor).
+ * Registra un pago parcial, total o excedente en cuenta corriente generando
+ * una clave de idempotencia por operación.
  */
 export async function registrarPagoCuentaCorriente(
   input: RegistrarPagoInput,
@@ -705,37 +901,21 @@ export async function registrarPagoCuentaCorriente(
     throw new Error('Método de pago no válido.');
   }
 
-  const { client, userId } = await requireAuthenticatedSupabase();
-  const observacion = input.observacion?.trim().slice(0, MAX_TEXT_LENGTH) ?? '';
-
-  const { data, error } = await client
-    .from('movimientos_cuenta_corriente')
-    .insert({
-      cliente_id: input.clienteId,
-      tipo: 'pago',
-      metodo_pago: input.metodoPago,
-      monto: Math.round(input.monto * 100) / 100,
-      observacion,
-      registrado_por: userId,
-    })
-    .select('*')
-    .single();
-
-  if (error || !data) {
-    throw sanitizeClientesError(error, 'No se pudo registrar el pago.');
-  }
-
-  return mapMovimientoRow(data as Record<string, unknown>);
+  const idempotencyKey = input.idempotencyKey?.trim() || generateIdempotencyKey();
+  return activeClientesRepository.registrarPagoCuentaCorriente({
+    ...input,
+    idempotencyKey,
+  });
 }
 
 /**
- * Cancela la deuda mensual vigente consultando primero el saldo actual en el
- * servidor para emitir un movimiento `cancelacion_mensual` exacto.
+ * Cancela la deuda mensual vigente generando una clave de idempotencia por operación.
  */
 export async function cancelarDeudaMensual(
   clienteId: string,
   metodoPago: MetodoPagoCuentaCorriente,
   observacion?: string,
+  idempotencyKey?: string,
 ): Promise<MovimientoCuentaCorriente> {
   if (!clienteId.trim()) {
     throw new Error('Identificador de cliente inválido.');
@@ -745,52 +925,14 @@ export async function cancelarDeudaMensual(
     throw new Error('Método de pago no válido.');
   }
 
-  const { client, userId } = await requireAuthenticatedSupabase();
-
-  const { data: clienteRow, error: clienteError } = await client
-    .from('clientes')
-    .select('saldo_cuenta_corriente')
-    .eq('id', clienteId)
-    .single();
-
-  if (clienteError || !clienteRow) {
-    throw sanitizeClientesError(
-      clienteError,
-      'No se pudo consultar el saldo actual del cliente.',
-    );
-  }
-
-  const deudaActual = toSafeNumber(
-    (clienteRow as Record<string, unknown>).saldo_cuenta_corriente,
-    0,
+  const resolvedIdempotencyKey =
+    idempotencyKey?.trim() || generateIdempotencyKey();
+  return activeClientesRepository.cancelarDeudaMensual(
+    clienteId,
+    metodoPago,
+    observacion,
+    resolvedIdempotencyKey,
   );
-
-  if (deudaActual <= 0) {
-    throw new Error('El cliente no tiene deuda pendiente para cancelar.');
-  }
-
-  const obs =
-    observacion?.trim().slice(0, MAX_TEXT_LENGTH) ||
-    'Cancelación directa de deuda mensual';
-
-  const { data, error } = await client
-    .from('movimientos_cuenta_corriente')
-    .insert({
-      cliente_id: clienteId,
-      tipo: 'cancelacion_mensual',
-      metodo_pago: metodoPago,
-      monto: Math.round(deudaActual * 100) / 100,
-      observacion: obs,
-      registrado_por: userId,
-    })
-    .select('*')
-    .single();
-
-  if (error || !data) {
-    throw sanitizeClientesError(error, 'No se pudo cancelar la deuda mensual.');
-  }
-
-  return mapMovimientoRow(data as Record<string, unknown>);
 }
 
 /**
@@ -800,30 +942,7 @@ export async function cancelarDeudaMensual(
 export async function listAlertasCambioPrecio(
   soloPendientes = true,
 ): Promise<HistorialPrecioItem[]> {
-  const { client } = await requireAuthenticatedSupabase();
-
-  let query = client
-    .from('historial_precios')
-    .select('*, clientes(nombre), productos(nombre)')
-    .eq('origen', 'reparto')
-    .order('created_at', { ascending: false })
-    .limit(50);
-
-  if (soloPendientes) {
-    query = query.eq('revisado_por_admin', false);
-  }
-
-  const { data, error } = await query;
-  if (error) {
-    throw sanitizeClientesError(
-      error,
-      'No se pudieron cargar las alertas de cambio de precio.',
-    );
-  }
-
-  return (data ?? []).map((row) =>
-    mapHistorialPrecioRow(row as Record<string, unknown>),
-  );
+  return activeClientesRepository.listAlertasCambioPrecio(soloPendientes);
 }
 
 /**
@@ -836,17 +955,5 @@ export async function marcarAlertaPrecioRevisada(
     throw new Error('Identificador de historial inválido.');
   }
 
-  const { client } = await requireAuthenticatedSupabase();
-
-  const { error } = await client
-    .from('historial_precios')
-    .update({ revisado_por_admin: true })
-    .eq('id', historialId);
-
-  if (error) {
-    throw sanitizeClientesError(
-      error,
-      'No se pudo marcar la alerta de precio como revisada.',
-    );
-  }
+  return activeClientesRepository.marcarAlertaPrecioRevisada(historialId);
 }

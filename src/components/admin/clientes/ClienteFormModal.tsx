@@ -5,7 +5,7 @@ import type {
   ClienteFormInput,
   CondicionVenta,
   TipoFacturacion,
-} from '../../../types/clientes';
+} from '@/types/clientes';
 
 export interface ClienteFormModalProps {
   isOpen: boolean;

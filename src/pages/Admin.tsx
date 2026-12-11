@@ -1,9 +1,9 @@
 import { Droplets, LogOut, Users, Wifi, WifiOff } from 'lucide-react';
 import { NavLink, Navigate, Route, Routes } from 'react-router-dom';
-import { ClienteDetalleView } from '../components/admin/clientes/ClienteDetalleView';
-import { ClientesListView } from '../components/admin/clientes/ClientesListView';
-import { useAuth } from '../contexts/AuthContext';
-import { useOnlineStatus } from '../hooks/useOnlineStatus';
+import { ClienteDetalleView } from '@/components/admin/clientes/ClienteDetalleView';
+import { ClientesListView } from '@/components/admin/clientes/ClientesListView';
+import { useAuth } from '@/contexts/AuthContext';
+import { useOnlineStatus } from '@/hooks/useOnlineStatus';
 
 /**
  * Layout principal del panel de administración (`/admin/*`) con navegación

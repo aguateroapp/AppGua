@@ -1,13 +1,13 @@
 import { useState } from 'react';
 import { ArrowLeft, MessageCircle, Pencil, RefreshCw } from 'lucide-react';
 import { Link, useParams } from 'react-router-dom';
-import { useClienteDetalle } from '../../../hooks/useClienteDetalle';
-import { buildSafeWhatsAppUrl } from '../../../services';
-import { ClienteConsumoSection } from './ClienteConsumoSection';
-import { ClienteCuentaCorrienteSection } from './ClienteCuentaCorrienteSection';
-import { ClienteFormModal } from './ClienteFormModal';
-import { ClientePreciosSection } from './ClientePreciosSection';
-import { formatCondicionVenta, formatDireccionCliente } from './formatters';
+import { useClienteDetalle } from '@/hooks/useClienteDetalle';
+import { buildSafeWhatsAppUrl } from '@/services';
+import { ClienteConsumoSection } from '@/components/admin/clientes/ClienteConsumoSection';
+import { ClienteCuentaCorrienteSection } from '@/components/admin/clientes/ClienteCuentaCorrienteSection';
+import { ClienteFormModal } from '@/components/admin/clientes/ClienteFormModal';
+import { ClientePreciosSection } from '@/components/admin/clientes/ClientePreciosSection';
+import { formatCondicionVenta, formatDireccionCliente } from '@/components/admin/clientes/formatters';
 
 /**
  * Vista integral de detalle de un cliente en `/admin/clientes/:clienteId`.

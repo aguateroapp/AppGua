@@ -6,13 +6,13 @@ import {
   registrarPagoCuentaCorriente,
   updateCliente,
   upsertPrecioCliente,
-} from '../services';
+} from '@/services';
 import type {
   ClienteDetalleData,
   ClienteFormInput,
   MetodoPagoCuentaCorriente,
   RegistrarPagoInput,
-} from '../types/clientes';
+} from '@/types/clientes';
 
 export interface UseClienteDetalleResult {
   detalle: ClienteDetalleData | null;

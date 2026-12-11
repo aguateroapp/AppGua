@@ -5,15 +5,16 @@ import {
   listClientes,
   marcarAlertaPrecioRevisada,
   updateCliente,
-} from '../services';
+} from '@/services';
 import type {
   ClienteAdmin,
   ClienteFormInput,
   CondicionVenta,
   HistorialPrecioItem,
-} from '../types/clientes';
+} from '@/types/clientes';
 
 const SEARCH_DEBOUNCE_MS = 300;
+const PAGE_SIZE = 50;
 
 export interface UseClientesResult {
   clientes: ClienteAdmin[];
@@ -24,6 +25,10 @@ export interface UseClientesResult {
   setCondicionVenta: (value: CondicionVenta | 'todas') => void;
   soloConDeuda: boolean;
   setSoloConDeuda: (value: boolean) => void;
+  page: number;
+  hasMore: boolean;
+  nextPage: () => void;
+  prevPage: () => void;
   loading: boolean;
   saving: boolean;
   error: string | null;
@@ -53,42 +58,76 @@ export function useClientes(): UseClientesResult {
     'todas',
   );
   const [soloConDeuda, setSoloConDeuda] = useState(false);
+  const [page, setPage] = useState(0);
+  const [hasMore, setHasMore] = useState(false);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const requestIdRef = useRef(0);
+  const alertasRequestIdRef = useRef(0);
 
   useEffect(() => {
+    if (search === debouncedSearch) {
+      return;
+    }
+
     const timerId = setTimeout(() => {
       setDebouncedSearch(search);
+      setPage(0);
     }, SEARCH_DEBOUNCE_MS);
 
     return () => {
       clearTimeout(timerId);
     };
-  }, [search]);
+  }, [search, debouncedSearch]);
 
-  const loadData = useCallback(async () => {
+  const handleSetCondicionVenta = useCallback(
+    (value: CondicionVenta | 'todas') => {
+      setCondicionVenta(value);
+      setPage(0);
+    },
+    [],
+  );
+
+  const handleSetSoloConDeuda = useCallback((value: boolean) => {
+    setSoloConDeuda(value);
+    setPage(0);
+  }, []);
+
+  const loadAlertas = useCallback(async () => {
+    const currentRequestId = ++alertasRequestIdRef.current;
+    const alertasList = await listAlertasCambioPrecio(true).catch(
+      () => [] as HistorialPrecioItem[],
+    );
+
+    if (alertasRequestIdRef.current !== currentRequestId) {
+      return;
+    }
+
+    setAlertasPrecio(alertasList);
+  }, []);
+
+  const loadClientes = useCallback(async () => {
     const currentRequestId = ++requestIdRef.current;
     setLoading(true);
     setError(null);
 
     try {
-      const [clientesList, alertasList] = await Promise.all([
-        listClientes({
-          search: debouncedSearch,
-          condicionVenta,
-          soloConDeuda,
-        }),
-        listAlertasCambioPrecio(true).catch(() => [] as HistorialPrecioItem[]),
-      ]);
+      const rows = await listClientes({
+        search: debouncedSearch,
+        condicionVenta,
+        soloConDeuda,
+        limit: PAGE_SIZE + 1,
+        offset: page * PAGE_SIZE,
+      });
 
       if (requestIdRef.current !== currentRequestId) {
         return;
       }
 
-      setClientes(clientesList);
-      setAlertasPrecio(alertasList);
+      const nextHasMore = rows.length > PAGE_SIZE;
+      setHasMore(nextHasMore);
+      setClientes(nextHasMore ? rows.slice(0, PAGE_SIZE) : rows);
     } catch (err) {
       if (requestIdRef.current !== currentRequestId) {
         return;
@@ -99,24 +138,44 @@ export function useClientes(): UseClientesResult {
         setLoading(false);
       }
     }
-  }, [debouncedSearch, condicionVenta, soloConDeuda]);
+  }, [debouncedSearch, condicionVenta, soloConDeuda, page]);
 
   useEffect(() => {
-    void loadData();
-  }, [loadData]);
+    void loadAlertas();
+  }, [loadAlertas]);
+
+  useEffect(() => {
+    void loadClientes();
+  }, [loadClientes]);
+
+  const reload = useCallback(async () => {
+    await Promise.all([loadClientes(), loadAlertas()]);
+  }, [loadClientes, loadAlertas]);
+
+  const nextPage = useCallback(() => {
+    if (hasMore && !loading) {
+      setPage((prev) => prev + 1);
+    }
+  }, [hasMore, loading]);
+
+  const prevPage = useCallback(() => {
+    if (page > 0 && !loading) {
+      setPage((prev) => Math.max(0, prev - 1));
+    }
+  }, [page, loading]);
 
   const createNewCliente = useCallback(
     async (input: ClienteFormInput): Promise<ClienteAdmin> => {
       setSaving(true);
       try {
         const created = await createCliente(input);
-        await loadData();
+        await loadClientes();
         return created;
       } finally {
         setSaving(false);
       }
     },
-    [loadData],
+    [loadClientes],
   );
 
   const editCliente = useCallback(
@@ -124,13 +183,13 @@ export function useClientes(): UseClientesResult {
       setSaving(true);
       try {
         const updated = await updateCliente(clienteId, input);
-        await loadData();
+        await loadClientes();
         return updated;
       } finally {
         setSaving(false);
       }
     },
-    [loadData],
+    [loadClientes],
   );
 
   const dismissAlertaPrecio = useCallback(
@@ -147,13 +206,17 @@ export function useClientes(): UseClientesResult {
     search,
     setSearch,
     condicionVenta,
-    setCondicionVenta,
+    setCondicionVenta: handleSetCondicionVenta,
     soloConDeuda,
-    setSoloConDeuda,
+    setSoloConDeuda: handleSetSoloConDeuda,
+    page,
+    hasMore,
+    nextPage,
+    prevPage,
     loading,
     saving,
     error,
-    reload: loadData,
+    reload,
     createNewCliente,
     editCliente,
     dismissAlertaPrecio,

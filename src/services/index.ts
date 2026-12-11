@@ -1,3 +1,3 @@
-export * from './syncTransport';
-export * from './syncService';
-export * from './clientesService';
+export * from '@/services/syncTransport';
+export * from '@/services/syncService';
+export * from '@/services/clientesService';
