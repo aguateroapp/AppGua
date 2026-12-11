@@ -1,4 +1,6 @@
-import { Droplets, LogOut } from 'lucide-react';
+import { useState } from 'react';
+import { Droplets, LogOut, Settings } from 'lucide-react';
+import { RepartoConfigPanel } from '@/components/reparto/RepartoConfigPanel';
 import { SyncStatusIndicator } from '@/components/SyncStatusIndicator';
 import { useAuth } from '@/contexts/AuthContext';
 import { useSyncStatus } from '@/hooks/useSyncStatus';
@@ -10,6 +12,7 @@ import { useSyncStatus } from '@/hooks/useSyncStatus';
 export function RepartoLayout() {
   const { profile, signOut } = useAuth();
   const sync = useSyncStatus({ enableAutoSync: true });
+  const [configOpen, setConfigOpen] = useState(false);
 
   /**
    * Advierte al chofer antes de cerrar sesión si todavía existen operaciones
@@ -47,8 +50,22 @@ export function RepartoLayout() {
             </div>
           </div>
 
-          <div className="flex items-center gap-2.5">
+          <div className="flex items-center gap-2">
             <SyncStatusIndicator sync={sync} />
+
+            <button
+              type="button"
+              aria-label="Abrir configuración"
+              aria-pressed={configOpen}
+              onClick={() => setConfigOpen((prev) => !prev)}
+              className={`inline-flex items-center justify-center rounded-xl border p-1.5 transition ${
+                configOpen
+                  ? 'border-sky-200 bg-sky-50 text-sky-700'
+                  : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-100'
+              }`}
+            >
+              <Settings className="h-4 w-4" />
+            </button>
 
             <button
               type="button"
@@ -63,7 +80,12 @@ export function RepartoLayout() {
       </header>
 
       <main className="flex-1 space-y-4 px-4 py-5">
-
+        {configOpen ? (
+          <RepartoConfigPanel
+            sync={sync}
+            onClose={() => setConfigOpen(false)}
+          />
+        ) : null}
       </main>
     </div>
   );
