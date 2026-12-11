@@ -9,6 +9,7 @@ import {
   type ReactNode,
 } from 'react';
 import type { User } from '@supabase/supabase-js';
+import { clearOperationalData, db, getOutboxSummary } from '@/db';
 import { isSupabaseConfigured, supabase } from '@/lib/supabase';
 import {
   isValidUserRole,
@@ -316,6 +317,15 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         await supabase.auth.signOut({ scope: 'local' }).catch(() => undefined);
       }
     } finally {
+      try {
+        const summary = await getOutboxSummary();
+        if (summary.totalUnsynced === 0) {
+          await clearOperationalData();
+          await db.syncMeta.delete('activeUserId');
+        }
+      } catch {
+        // Ignore IndexedDB cleanup errors so sign-out never blocks
+      }
       setUser(null);
       setProfile(null);
       writeCachedProfile(null);
