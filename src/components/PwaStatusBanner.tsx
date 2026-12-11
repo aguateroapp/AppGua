@@ -21,7 +21,7 @@ export function PwaStatusBanner() {
           className="flex items-center gap-2.5 rounded-xl border border-amber-300 bg-amber-50 px-3.5 py-2.5 text-sm font-medium text-amber-950 shadow-md"
         >
           <WifiOff className="h-4 w-4 shrink-0 text-amber-700" />
-          <span>Sin conexión. Operando con la caché local de la app.</span>
+          <span>Sin conexión.</span>
         </div>
       )}
 
