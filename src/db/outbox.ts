@@ -1,6 +1,6 @@
 import type { Table } from 'dexie';
-import { db } from './appguaDb';
-import type { OutboxEventType, OutboxPayload, OutboxRecord } from './schema';
+import { db } from '@/db/appguaDb';
+import type { OutboxEventType, OutboxPayload, OutboxRecord } from '@/db/schema';
 
 export interface EnqueueOutboxInput {
   repartoId: string;

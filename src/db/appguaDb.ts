@@ -7,7 +7,7 @@ import type {
   RepartoActivoRecord,
   StockCamionRecord,
   SyncMetaRecord,
-} from './schema';
+} from '@/db/schema';
 
 /**
  * Base de datos local IndexedDB de AppGua para operación 100% offline-first.
