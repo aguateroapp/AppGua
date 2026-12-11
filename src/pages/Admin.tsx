@@ -1,7 +1,8 @@
-import { Droplets, LogOut, Users, Wifi, WifiOff } from 'lucide-react';
+import { Droplets, LogOut, Settings, Users, Wifi, WifiOff } from 'lucide-react';
 import { NavLink, Navigate, Route, Routes } from 'react-router-dom';
 import { ClienteDetalleView } from '@/components/admin/clientes/ClienteDetalleView';
 import { ClientesListView } from '@/components/admin/clientes/ClientesListView';
+import { ConfiguracionView } from '@/components/admin/configuracion/ConfiguracionView';
 import { useAuth } from '@/contexts/AuthContext';
 import { useOnlineStatus } from '@/hooks/useOnlineStatus';
 
@@ -81,6 +82,20 @@ export function AdminLayout() {
             <Users className="h-3.5 w-3.5" />
             Clientes
           </NavLink>
+
+          <NavLink
+            to="/admin/configuracion"
+            className={({ isActive }) =>
+              `inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-semibold transition ${
+                isActive
+                  ? 'bg-sky-50 text-sky-700'
+                  : 'text-slate-600 hover:bg-slate-100'
+              }`
+            }
+          >
+            <Settings className="h-3.5 w-3.5" />
+            Configuración
+          </NavLink>
         </nav>
       </header>
 
@@ -89,6 +104,7 @@ export function AdminLayout() {
           <Route index element={<Navigate to="clientes" replace />} />
           <Route path="clientes" element={<ClientesListView />} />
           <Route path="clientes/:clienteId" element={<ClienteDetalleView />} />
+          <Route path="configuracion" element={<ConfiguracionView />} />
           <Route path="*" element={<Navigate to="clientes" replace />} />
         </Routes>
       </main>

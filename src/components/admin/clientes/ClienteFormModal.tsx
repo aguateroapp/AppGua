@@ -1,5 +1,7 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { X } from 'lucide-react';
+import type { ClientesDefaultSettings } from '@/config/appSettings';
+import { useAppSettings } from '@/hooks/useAppSettings';
 import type {
   ClienteAdmin,
   ClienteFormInput,
@@ -28,11 +30,19 @@ const EMPTY_FORM: ClienteFormInput = {
 };
 
 /**
- * Convierte un cliente existente en valores iniciales del formulario.
+ * Convierte un cliente existente en valores iniciales del formulario, aplicando
+ * las preferencias por defecto en modo alta.
  */
-function toFormInput(cliente?: ClienteAdmin | null): ClienteFormInput {
+function toFormInput(
+  cliente?: ClienteAdmin | null,
+  defaults?: ClientesDefaultSettings,
+): ClienteFormInput {
   if (!cliente) {
-    return { ...EMPTY_FORM };
+    return {
+      ...EMPTY_FORM,
+      tipoFacturacion: defaults?.tipoFacturacion ?? EMPTY_FORM.tipoFacturacion,
+      condicionVenta: defaults?.condicionVenta ?? EMPTY_FORM.condicionVenta,
+    };
   }
 
   return {
@@ -58,17 +68,23 @@ export function ClienteFormModal({
   onClose,
   onSubmit,
 }: ClienteFormModalProps) {
+  const { settings } = useAppSettings();
   const [form, setForm] = useState<ClienteFormInput>(() =>
-    toFormInput(initialCliente),
+    toFormInput(initialCliente, settings.clientesDefault),
   );
   const [formError, setFormError] = useState<string | null>(null);
 
   useEffect(() => {
     if (isOpen) {
-      setForm(toFormInput(initialCliente));
+      setForm(toFormInput(initialCliente, settings.clientesDefault));
       setFormError(null);
     }
-  }, [isOpen, initialCliente]);
+  }, [
+    isOpen,
+    initialCliente,
+    settings.clientesDefault.tipoFacturacion,
+    settings.clientesDefault.condicionVenta,
+  ]);
 
   if (!isOpen) {
     return null;
