@@ -1,6 +1,5 @@
-import type { SupabaseClient } from '@supabase/supabase-js';
 import { generateIdempotencyKey } from '@/db';
-import { supabase } from '@/lib/supabase';
+import { backendClient, type BackendClient } from '@/lib/backend';
 import type {
   CategoriaProducto,
   ClienteAdmin,
@@ -38,7 +37,7 @@ const VALID_METODOS_PAGO: ReadonlySet<MetodoPagoCuentaCorriente> = new Set([
 ]);
 
 interface AuthenticatedContext {
-  client: SupabaseClient;
+  client: BackendClient;
   userId: string;
 }
 
@@ -49,25 +48,25 @@ interface PostgrestErrorLike {
 }
 
 /**
- * Verifica de forma fail-closed que el cliente Supabase esté configurado y que
- * exista una sesión autenticada activa antes de consultar o mutar datos.
+ * Verifica de forma fail-closed que el cliente de base de datos esté configurado
+ * y que exista una sesión autenticada activa antes de consultar o mutar datos.
  */
-async function requireAuthenticatedSupabase(): Promise<AuthenticatedContext> {
-  if (!supabase) {
-    throw new Error('Supabase no está configurado en este entorno.');
+async function requireAuthenticatedBackend(): Promise<AuthenticatedContext> {
+  if (!backendClient) {
+    throw new Error('El servidor de base de datos no está configurado en este entorno.');
   }
 
   const {
     data: { session },
     error,
-  } = await supabase.auth.getSession();
+  } = await backendClient.auth.getSession();
 
   if (error || !session?.access_token || !session.user?.id) {
     throw new Error('Sesión expirada o no autenticada. Volvé a iniciar sesión.');
   }
 
   return {
-    client: supabase,
+    client: backendClient,
     userId: session.user.id,
   };
 }
@@ -165,7 +164,7 @@ function sanitizeClientesError(error: unknown, fallback: string): Error {
 
 /**
  * Valida los campos del formulario de alta/edición de cliente y devuelve los
- * valores saneados listos para persistir en Supabase.
+ * valores saneados listos para persistir en el servidor.
  */
 function validateClienteInput(input: ClienteFormInput): {
   nombre: string;
@@ -426,15 +425,15 @@ function mapConsumoRow(row: Record<string, unknown>): ConsumoClienteItem {
 }
 
 /**
- * Implementación por defecto del repositorio de clientes sobre Supabase PostgREST.
+ * Implementación por defecto del repositorio de clientes sobre el backend remoto.
  * Centraliza el mapeo de tablas y columnas para facilitar su adaptación al contrato
- * definitivo de base de datos o RPCs del backend.
+ * definitivo de base de datos o RPCs del servidor.
  */
-export const supabaseClientesRepository: ClientesRepository = {
+export const defaultClientesRepository: ClientesRepository = {
   async listClientes(
     filters: ClientesListFilters = {},
   ): Promise<ClienteAdmin[]> {
-    const { client } = await requireAuthenticatedSupabase();
+    const { client } = await requireAuthenticatedBackend();
 
     const limit = Math.min(Math.max(filters.limit ?? DEFAULT_LIST_LIMIT, 1), 200);
     const offset = Math.max(filters.offset ?? 0, 0);
@@ -470,7 +469,7 @@ export const supabaseClientesRepository: ClientesRepository = {
   },
 
   async createCliente(input: ClienteFormInput): Promise<ClienteAdmin> {
-    const { client } = await requireAuthenticatedSupabase();
+    const { client } = await requireAuthenticatedBackend();
     const validated = validateClienteInput(input);
 
     const { data, error } = await client
@@ -490,7 +489,7 @@ export const supabaseClientesRepository: ClientesRepository = {
     clienteId: string,
     input: ClienteFormInput,
   ): Promise<ClienteAdmin> {
-    const { client } = await requireAuthenticatedSupabase();
+    const { client } = await requireAuthenticatedBackend();
     const validated = validateClienteInput(input);
 
     const { data, error } = await client
@@ -508,7 +507,7 @@ export const supabaseClientesRepository: ClientesRepository = {
   },
 
   async listProductosActivos(): Promise<ProductoCatalogo[]> {
-    const { client } = await requireAuthenticatedSupabase();
+    const { client } = await requireAuthenticatedBackend();
 
     const { data, error } = await client
       .from('productos')
@@ -524,7 +523,7 @@ export const supabaseClientesRepository: ClientesRepository = {
   },
 
   async getClienteDetalle(clienteId: string): Promise<ClienteDetalleData> {
-    const { client } = await requireAuthenticatedSupabase();
+    const { client } = await requireAuthenticatedBackend();
 
     const [
       clienteRes,
@@ -630,7 +629,7 @@ export const supabaseClientesRepository: ClientesRepository = {
     productoId: string,
     precioUnitario: number,
   ): Promise<PrecioCliente> {
-    const { client } = await requireAuthenticatedSupabase();
+    const { client } = await requireAuthenticatedBackend();
 
     const { data, error } = await client
       .from('precios_cliente')
@@ -658,7 +657,7 @@ export const supabaseClientesRepository: ClientesRepository = {
   async registrarPagoCuentaCorriente(
     input: RegistrarPagoInput,
   ): Promise<MovimientoCuentaCorriente> {
-    const { client, userId } = await requireAuthenticatedSupabase();
+    const { client, userId } = await requireAuthenticatedBackend();
     const observacion = input.observacion?.trim().slice(0, MAX_TEXT_LENGTH) ?? '';
 
     // TODO(backend): Reemplazar por RPC transaccional que reciba `p_idempotency_key: input.idempotencyKey`
@@ -689,7 +688,7 @@ export const supabaseClientesRepository: ClientesRepository = {
     observacion?: string,
     _idempotencyKey?: string,
   ): Promise<MovimientoCuentaCorriente> {
-    const { client, userId } = await requireAuthenticatedSupabase();
+    const { client, userId } = await requireAuthenticatedBackend();
 
     // TODO(backend): Reemplazar lectura + insert por un RPC transaccional con
     // `SELECT ... FOR UPDATE` e `idempotency_key` para evitar condiciones de carrera.
@@ -742,7 +741,7 @@ export const supabaseClientesRepository: ClientesRepository = {
   async listAlertasCambioPrecio(
     soloPendientes = true,
   ): Promise<HistorialPrecioItem[]> {
-    const { client } = await requireAuthenticatedSupabase();
+    const { client } = await requireAuthenticatedBackend();
 
     let query = client
       .from('historial_precios')
@@ -769,7 +768,7 @@ export const supabaseClientesRepository: ClientesRepository = {
   },
 
   async marcarAlertaPrecioRevisada(historialId: string): Promise<void> {
-    const { client } = await requireAuthenticatedSupabase();
+    const { client } = await requireAuthenticatedBackend();
 
     const { error } = await client
       .from('historial_precios')
@@ -785,7 +784,7 @@ export const supabaseClientesRepository: ClientesRepository = {
   },
 };
 
-let activeClientesRepository: ClientesRepository = supabaseClientesRepository;
+let activeClientesRepository: ClientesRepository = defaultClientesRepository;
 
 /**
  * Devuelve el repositorio de clientes actualmente configurado.

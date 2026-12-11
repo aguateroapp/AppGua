@@ -5,7 +5,7 @@ import type {
   OutboxEventType,
   OutboxRecord,
 } from '@/db';
-import { supabase } from '@/lib/supabase';
+import { backendClient } from '@/lib/backend';
 
 const SYNC_RPC_NAME = 'sincronizar_evento_reparto';
 const SYNC_REQUEST_TIMEOUT_MS = 15_000;
@@ -31,7 +31,7 @@ const FORBIDDEN_OBJECT_KEYS: ReadonlySet<string> = new Set([
 export type SyncTransportFailureKind = 'auth' | 'transient' | 'permanent';
 
 /**
- * Resultado normalizado de un intento de envío hacia Supabase.
+ * Resultado normalizado de un intento de envío hacia el servidor remoto.
  */
 export type SyncTransportResult =
   | { ok: true; alreadyProcessed?: boolean }
@@ -44,7 +44,7 @@ export interface SyncTransport {
   send(record: OutboxRecord): Promise<SyncTransportResult>;
 }
 
-interface SupabaseRpcErrorLike {
+interface BackendRpcErrorLike {
   code?: string;
   message?: string;
   status?: number;
@@ -226,10 +226,10 @@ function sanitizeErrorMessage(
 }
 
 /**
- * Clasifica un error devuelto por Supabase RPC en resultado idempotente exitoso,
+ * Clasifica un error devuelto por el RPC remoto en resultado idempotente exitoso,
  * error de autenticación, fallo transitorio reintentable o error permanente.
  */
-function classifySupabaseError(error: SupabaseRpcErrorLike): SyncTransportResult {
+function classifyBackendError(error: BackendRpcErrorLike): SyncTransportResult {
   const code = typeof error.code === 'string' ? error.code : undefined;
   const status = typeof error.status === 'number' ? error.status : undefined;
   const rawMessage = typeof error.message === 'string' ? error.message.toLowerCase() : '';
@@ -327,18 +327,18 @@ async function withTimeout<T>(promise: Promise<T>, timeoutMs: number): Promise<T
 }
 
 /**
- * Envía un registro Outbox hacia Supabase mediante el RPC transaccional
+ * Envía un registro Outbox hacia el servidor mediante el RPC transaccional
  * `sincronizar_evento_reparto`, aplicando fail-closed si no hay sesión activa
  * o si el registro falla la validación local.
  */
-export async function sendOutboxEventViaSupabase(
+export async function sendOutboxEventToBackend(
   record: OutboxRecord,
 ): Promise<SyncTransportResult> {
-  if (!supabase) {
+  if (!backendClient) {
     return {
       ok: false,
       kind: 'permanent',
-      message: 'Supabase no está configurado en este entorno.',
+      message: 'El servidor de base de datos no está configurado en este entorno.',
     };
   }
 
@@ -355,7 +355,7 @@ export async function sendOutboxEventViaSupabase(
     const {
       data: { session },
       error: sessionError,
-    } = await supabase.auth.getSession();
+    } = await backendClient.auth.getSession();
 
     if (sessionError || !session?.access_token) {
       return {
@@ -366,7 +366,7 @@ export async function sendOutboxEventViaSupabase(
     }
 
     const rpcPromise = Promise.resolve(
-      supabase.rpc(SYNC_RPC_NAME, {
+      backendClient.rpc(SYNC_RPC_NAME, {
         p_idempotency_key: record.idempotencyKey,
         p_reparto_id: record.repartoId,
         p_type: record.type,
@@ -377,7 +377,7 @@ export async function sendOutboxEventViaSupabase(
     const { data, error } = await withTimeout(rpcPromise, SYNC_REQUEST_TIMEOUT_MS);
 
     if (error) {
-      return classifySupabaseError(error as SupabaseRpcErrorLike);
+      return classifyBackendError(error as BackendRpcErrorLike);
     }
 
     if (
@@ -403,8 +403,8 @@ export async function sendOutboxEventViaSupabase(
 }
 
 /**
- * Implementación productiva del transporte Outbox sobre Supabase RPC.
+ * Implementación productiva del transporte Outbox contra el backend remoto.
  */
-export const supabaseSyncTransport: SyncTransport = {
-  send: sendOutboxEventViaSupabase,
+export const defaultSyncTransport: SyncTransport = {
+  send: sendOutboxEventToBackend,
 };

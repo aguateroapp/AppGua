@@ -8,9 +8,12 @@ import {
   useState,
   type ReactNode,
 } from 'react';
-import type { User } from '@supabase/supabase-js';
 import { clearOperationalData, db, getOutboxSummary } from '@/db';
-import { isSupabaseConfigured, supabase } from '@/lib/supabase';
+import {
+  backendClient,
+  isBackendConfigured,
+  type BackendAuthUser,
+} from '@/lib/backend';
 import {
   isValidUserRole,
   type AuthProfile,
@@ -82,7 +85,7 @@ function writeCachedProfile(profile: AuthProfile | null): void {
 }
 
 async function resolveProfileForUser(
-  user: User,
+  user: BackendAuthUser,
   allowOfflineCache: boolean,
 ): Promise<ResolvedProfileResult> {
   const email = user.email ?? '';
@@ -110,9 +113,9 @@ async function resolveProfileForUser(
   }
 
   // Query server-side profiles table when online
-  if (supabase && isBrowserOnline()) {
+  if (backendClient && isBrowserOnline()) {
     try {
-      const { data, error } = await supabase
+      const { data, error } = await backendClient
         .from('profiles')
         .select('role, full_name')
         .eq('id', user.id)
@@ -148,13 +151,13 @@ async function resolveProfileForUser(
 }
 
 export function AuthProvider({ children }: { children: ReactNode }) {
-  const [user, setUser] = useState<User | null>(null);
+  const [user, setUser] = useState<BackendAuthUser | null>(null);
   const [profile, setProfile] = useState<AuthProfile | null>(null);
   const [loading, setLoading] = useState<boolean>(true);
   const requestIdRef = useRef(0);
 
   const applyResolvedUser = useCallback(
-    async (nextUser: User | null, allowOfflineCache: boolean) => {
+    async (nextUser: BackendAuthUser | null, allowOfflineCache: boolean) => {
       const currentRequestId = ++requestIdRef.current;
 
       if (!nextUser) {
@@ -186,7 +189,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     let active = true;
 
     async function bootstrapSession() {
-      if (!supabase) {
+      if (!backendClient) {
         writeCachedProfile(null);
         if (active) {
           setUser(null);
@@ -199,7 +202,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       try {
         const {
           data: { session },
-        } = await supabase.auth.getSession();
+        } = await backendClient.auth.getSession();
 
         if (!active) return;
 
@@ -210,7 +213,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
         if (isBrowserOnline()) {
           const { data: userData, error: userError } =
-            await supabase.auth.getUser();
+            await backendClient.auth.getUser();
 
           if (!active) return;
 
@@ -220,7 +223,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
               status === 400 || status === 401 || status === 403;
 
             if (isAuthRejection) {
-              await supabase.auth
+              await backendClient.auth
                 .signOut({ scope: 'local' })
                 .catch(() => undefined);
               if (!active) return;
@@ -237,7 +240,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           return;
         }
 
-        // Offline startup with persisted Supabase session
+        // Inicio offline con sesión persistida
         await applyResolvedUser(session.user, true);
       } catch {
         if (active) {
@@ -248,7 +251,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
     void bootstrapSession();
 
-    if (!supabase) {
+    if (!backendClient) {
       return () => {
         active = false;
       };
@@ -256,7 +259,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
     const {
       data: { subscription },
-    } = supabase.auth.onAuthStateChange((event, session) => {
+    } = backendClient.auth.onAuthStateChange((event, session) => {
       if (!active || event === 'INITIAL_SESSION') return;
 
       if (!session?.user) {
@@ -276,14 +279,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const signIn = useCallback(
     async (email: string, password: string): Promise<SignInResult> => {
-      if (!supabase) {
+      if (!backendClient) {
         return {
           error:
-            'Supabase no está configurado. Definí VITE_SUPABASE_URL y VITE_SUPABASE_ANON_KEY en .env.local.',
+            'El servidor de base de datos no está configurado. Definí VITE_BACKEND_URL y VITE_BACKEND_ANON_KEY en .env.local.',
         };
       }
 
-      const { data, error } = await supabase.auth.signInWithPassword({
+      const { data, error } = await backendClient.auth.signInWithPassword({
         email: email.trim(),
         password,
       });
@@ -306,15 +309,15 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const signOut = useCallback(async (): Promise<void> => {
     requestIdRef.current += 1;
     try {
-      if (supabase) {
-        const { error } = await supabase.auth.signOut();
+      if (backendClient) {
+        const { error } = await backendClient.auth.signOut();
         if (error) {
-          await supabase.auth.signOut({ scope: 'local' }).catch(() => undefined);
+          await backendClient.auth.signOut({ scope: 'local' }).catch(() => undefined);
         }
       }
     } catch {
-      if (supabase) {
-        await supabase.auth.signOut({ scope: 'local' }).catch(() => undefined);
+      if (backendClient) {
+        await backendClient.auth.signOut({ scope: 'local' }).catch(() => undefined);
       }
     } finally {
       try {
@@ -339,7 +342,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       profile,
       role: profile?.role ?? null,
       loading,
-      isConfigured: isSupabaseConfigured,
+      isConfigured: isBackendConfigured,
       signIn,
       signOut,
     }),

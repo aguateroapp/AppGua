@@ -8,7 +8,7 @@ import {
   pruneSyncedOutbox,
   type OutboxRecord,
 } from '@/db';
-import { supabaseSyncTransport, type SyncTransport } from '@/services/syncTransport';
+import { defaultSyncTransport, type SyncTransport } from '@/services/syncTransport';
 
 const META_ACTIVE_USER_ID = 'activeUserId';
 const META_LAST_SUCCESSFUL_SYNC_AT = 'lastSuccessfulSyncAt';
@@ -344,7 +344,7 @@ async function executeSyncCycle(
     return { synced: 0, retried: 0, failed: 0, skippedReason: 'empty' };
   }
 
-  const transport = options.transport ?? supabaseSyncTransport;
+  const transport = options.transport ?? defaultSyncTransport;
   let synced = 0;
   let retried = 0;
   let failed = 0;

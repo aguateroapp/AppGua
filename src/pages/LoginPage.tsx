@@ -77,18 +77,6 @@ export function LoginPage() {
         </div>
 
         <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
-          {/* {!isConfigured && (
-            <div className="mb-5 rounded-xl border border-amber-200 bg-amber-50 p-3.5 text-xs text-amber-900">
-              <p className="font-semibold">Configuración de Supabase pendiente</p>
-              <p className="mt-1 leading-relaxed text-amber-800">
-                Definí <code className="font-mono">VITE_SUPABASE_URL</code> y{' '}
-                <code className="font-mono">VITE_SUPABASE_ANON_KEY</code> en{' '}
-                <code className="font-mono">.env.local</code> o en las variables de
-                entorno de Netlify para habilitar el inicio de sesión.
-              </p>
-            </div>
-          )} */}
-
           <form onSubmit={handleSubmit} className="space-y-4">
             <div>
               <label
