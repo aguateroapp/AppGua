@@ -1,15 +1,32 @@
-import {
-  Droplets,
-  LogOut,
-  Wifi,
-  WifiOff
-} from 'lucide-react';
-import { useAuth } from '@/contexts/AuthContext';
-import { useOnlineStatus } from '@/hooks/useOnlineStatus';
+import { Droplets, LogOut } from 'lucide-react';
+import { SyncStatusIndicator } from '../components/SyncStatusIndicator';
+import { useAuth } from '../contexts/AuthContext';
+import { useSyncStatus } from '../hooks/useSyncStatus';
 
+/**
+ * Layout principal de la vista del repartidor (`/reparto`), con sincronización
+ * automática de la cola Outbox e indicador de estado en vivo.
+ */
 export function RepartoLayout() {
   const { profile, signOut } = useAuth();
-  const isOnline = useOnlineStatus();
+  const sync = useSyncStatus({ enableAutoSync: true });
+
+  /**
+   * Advierte al chofer antes de cerrar sesión si todavía existen operaciones
+   * offline pendientes en la cola local para evitar pérdida o bloqueo de envíos.
+   */
+  function handleSignOut(): void {
+    if (sync.totalUnsynced > 0) {
+      const confirmed = window.confirm(
+        `Tenés ${sync.totalUnsynced} operación(es) pendiente(s) de sincronizar. ¿Querés salir igual?`,
+      );
+      if (!confirmed) {
+        return;
+      }
+    }
+
+    void signOut();
+  }
 
   return (
     <div className="mx-auto flex min-h-dvh max-w-lg flex-col bg-slate-50 text-slate-900">
@@ -31,28 +48,11 @@ export function RepartoLayout() {
           </div>
 
           <div className="flex items-center gap-2.5">
-            <span
-              className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-medium ${isOnline
-                ? 'bg-emerald-50 text-emerald-700'
-                : 'bg-amber-50 text-amber-800'
-                }`}
-            >
-              {isOnline ? (
-                <>
-                  <Wifi className="h-3.5 w-3.5" />
-                  Online
-                </>
-              ) : (
-                <>
-                  <WifiOff className="h-3.5 w-3.5" />
-                  Offline
-                </>
-              )}
-            </span>
+            <SyncStatusIndicator sync={sync} />
 
             <button
               type="button"
-              onClick={() => void signOut()}
+              onClick={handleSignOut}
               className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 transition hover:bg-slate-100"
             >
               <LogOut className="h-3.5 w-3.5" />
